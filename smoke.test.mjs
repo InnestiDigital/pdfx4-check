@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { PDFDict, PDFDocument, PDFHeader, PDFHexString, PDFName, PDFString } from '@cantoo/pdf-lib'
+import { checkPdfx } from './dist/check.js'
 
 // Stub streams exercise dictionary lookups without embedding a real font or character map.
 function fontResource(context, { subtype, streamMap = false, unicode = true }) {
@@ -21,8 +22,29 @@ function fontResource(context, { subtype, streamMap = false, unicode = true }) {
   })
 }
 
+const markers = [
+  '<pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion>',
+  '<xmpMM:DocumentID>1</xmpMM:DocumentID>',
+  '<xmpMM:InstanceID>1</xmpMM:InstanceID>',
+  '<xmpMM:VersionID>1</xmpMM:VersionID>',
+  '<xmpMM:RenditionClass>default</xmpMM:RenditionClass>',
+  '<pdf:Trapped>False</pdf:Trapped>',
+]
+
+// Keep every marker intact while varying the raw title bytes independently.
+function titlePacket(title) {
+  return Buffer.concat([
+    Buffer.from('<?xpacket begin="\uFEFF"?>\r\n' + markers.join('\n') + '\t<dc:title>'),
+    Buffer.from(title),
+    Buffer.from('</dc:title>\n<?xpacket end="w"?>'),
+  ])
+}
+
 // Synthetic container for these structural checks only. The profile stream is a stub.
-async function fixture({ withFindings = false, opening = false, font } = {}) {
+async function fixture({
+  withFindings = false, opening = false, font, metadata = Buffer.from(markers.join('')),
+  compressMetadata = false, pageBytes,
+} = {}) {
   const pdf = await PDFDocument.create()
   const { context } = pdf
   context.header = PDFHeader.forVersion(1, 6)
@@ -37,12 +59,11 @@ async function fixture({ withFindings = false, opening = false, font } = {}) {
     S: 'GTS_PDFX', OutputConditionIdentifier: PDFString.of('FOGRA39'),
     DestOutputProfile: context.register(context.stream('fixture', { N: 4 })),
   }]))
-  const xmp = '<pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion>' +
-    '<xmpMM:DocumentID>1</xmpMM:DocumentID><xmpMM:InstanceID>1</xmpMM:InstanceID>' +
-    '<xmpMM:VersionID>1</xmpMM:VersionID><xmpMM:RenditionClass>default</xmpMM:RenditionClass>' +
-    '<pdf:Trapped>False</pdf:Trapped>'
-  pdf.catalog.set(PDFName.of('Metadata'), context.register(context.stream(xmp, { Type: 'Metadata', Subtype: 'XML' })))
+  const attributes = { Type: 'Metadata', Subtype: 'XML' }
+  const packet = compressMetadata ? context.flateStream(metadata, attributes) : context.stream(metadata, attributes)
+  pdf.catalog.set(PDFName.of('Metadata'), context.register(packet))
   const page = pdf.addPage([100, 100])
+  if (pageBytes) page.node.set(PDFName.of('Contents'), context.register(context.flateStream(pageBytes)))
   page.setBleedBox(1, 1, 98, 98)
   page.setTrimBox(2, 2, 96, 96)
   page.node.set(PDFName.of('Group'), context.obj({ S: 'Transparency', CS: 'DeviceCMYK' }))
@@ -82,6 +103,56 @@ test('reads the file unchanged and reports the expected output identifier', asyn
   assert.equal(mismatch.ok, false)
   assert.deepEqual(mismatch.findings.map(f => f.ruleId), ['pdfx.outputIntent'])
   assert.deepEqual(readFileSync(join(cwd, file)), original)
+})
+
+test('accepts UTF-8 titles and XML whitespace in raw and compressed metadata', async t => {
+  const { cwd, run } = workspace(t)
+  for (const compressMetadata of [false, true]) {
+    const metadata = titlePacket('Édition — 版画 🌐\t\r\nVol. 2')
+    writeFileSync(join(cwd, 'title.pdf'), await fixture({ metadata, compressMetadata }))
+    assert.deepEqual(JSON.parse(run(0, '--json', 'title.pdf')).findings, [])
+  }
+})
+
+test('reports malformed UTF-8 and forbidden XML characters as metadata findings', async t => {
+  const { cwd, run } = workspace(t)
+  for (const [title, compressMetadata, message] of [
+    [Buffer.from([0xc3, 0x28]), false, /UTF-8/],
+    [Buffer.from([0xff]), true, /UTF-8/],
+    ['A\u0000B', false, /XML 1\.0/],
+    ['A\u001bB', true, /XML 1\.0/],
+  ]) {
+    writeFileSync(join(cwd, 'bad-title.pdf'), await fixture({ metadata: titlePacket(title), compressMetadata }))
+    const result = JSON.parse(run(1, '--json', 'bad-title.pdf'))
+    assert.equal(result.ok, false)
+    assert.deepEqual(result.findings.map(f => f.ruleId), ['pdfx.xmpMetadata'])
+    assert.match(result.findings[0].message, message)
+  }
+})
+
+test('checks XML character boundaries, UTF-8 sequences and each required marker independently', async () => {
+  const check = async metadata => checkPdfx(await fixture({ metadata }), { intent: { identifier: 'FOGRA39' } })
+  for (const point of [0x08, 0x0b, 0x0c, 0x0e, 0x1f, 0xfffe, 0xffff]) {
+    const findings = await check(titlePacket(String.fromCodePoint(point)))
+    assert.deepEqual(findings.map(f => f.ruleId), ['pdfx.xmpMetadata'])
+    assert.match(findings[0].message, /XML 1\.0/)
+  }
+  for (const bytes of [[0x80], [0xc0, 0xaf], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80]]) {
+    const findings = await check(titlePacket(Buffer.from(bytes)))
+    assert.deepEqual(findings.map(f => f.ruleId), ['pdfx.xmpMetadata'])
+    assert.match(findings[0].message, /UTF-8/)
+  }
+  for (const omitted of markers) {
+    const findings = await check(Buffer.from(markers.filter(marker => marker !== omitted).join('')))
+    assert.deepEqual(findings.map(f => f.ruleId), ['pdfx.xmpMetadata'])
+    assert.match(findings[0].message, /markers/)
+  }
+})
+
+test('keeps arbitrary bytes in page content separate from metadata validation', async () => {
+  const pageBytes = Buffer.concat([Buffer.from([0x25, 0xff, 0x01, 0x0a]), Buffer.from('1 0 0 rg\n')])
+  const findings = await checkPdfx(await fixture({ pageBytes }), { intent: { identifier: 'FOGRA39' } })
+  assert.deepEqual(findings.map(f => f.ruleId), ['pdfx.noDeviceRgb'])
 })
 
 test('reports independent findings in the same file', async t => {

@@ -21,10 +21,10 @@ Choose the exact `OutputConditionIdentifier` requested by the print provider. Th
 
 ## Install in another project
 
-Run `npm pack` in the source directory to build the installable archive. Copy `pdfx4-check-0.1.0.tgz` into the project where you need it, then run these commands from that project.
+Run `npm pack` in the source directory to build the installable archive. Copy `pdfx4-check-0.1.1.tgz` into the project where you need it, then run these commands from that project.
 
 ```sh
-npm install --save-dev ./pdfx4-check-0.1.0.tgz
+npm install --save-dev ./pdfx4-check-0.1.1.tgz
 npm exec -- pdfx4-check --json brochure.pdf
 ```
 
@@ -56,10 +56,12 @@ Exit 2 returns `ok: false` and an `error` object with `code` and `message`. Use 
 |---|---|
 | Container | A PDF 1.6 header and a high-bit byte near the start, a two-entry trailer ID and no catalog `/AA` or `/OpenAction` entry. |
 | Output intent | The first entry declares `GTS_PDFX`, a destination profile stream with `N 4`, and the requested identifier. |
-| Metadata | Selected literal XMP markers and the presence of document information entries, including `Trapped /False`. |
+| Metadata | UTF-8 decoding, XML 1.0 character checks, selected literal XMP markers and the presence of document information entries, including `Trapped /False`. |
 | Page geometry | Explicit MediaBox, BleedBox and TrimBox entries nested within a 0.05-point tolerance, no ArtBox and a DeviceCMYK transparency group. |
 | Fonts | Font program references, six-letter subset prefixes unique on the page and the presence of a `/ToUnicode` entry on Type 0 fonts. |
 | Colour and images | Selected DeviceRGB references, RGB drawing operators and the names of drawn image objects. This workflow expects names such as `Im1` or `Im23`. |
+
+This workflow expects UTF-8 in the catalog’s XMP metadata stream, either unfiltered or compressed with a single `/FlateDecode` filter. Malformed UTF-8 and literal characters forbidden by XML 1.0 trigger `pdfx.xmpMetadata` (exit 1), even when all expected markers are present. Tabs, line feeds and carriage returns are allowed. The checker looks for literal markers without parsing XML, resolving character references or validating namespaces. A pass cannot establish XML well-formedness or XMP conformance. Page drawing streams retain their byte-oriented checks.
 
 CID-to-glyph mapping is outside the scope of these checks. The checker ignores `/CIDToGIDMap`. The entry applies only to Type 2 CIDFonts and can be a stream or a name. See [ISO 32000-1, Table 117](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=278).
 

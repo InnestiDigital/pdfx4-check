@@ -1,6 +1,6 @@
 {
   "name": "pdfx4-check",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": false,
   "description": "Check selected PDF/X-4 structures in a local CMYK print export and report findings as text or JSON.",
   "license": "MIT",

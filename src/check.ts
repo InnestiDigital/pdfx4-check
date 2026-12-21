@@ -1,4 +1,5 @@
 /** Selected structural checks for a CMYK PDF/X-4 export workflow. */
+import { TextDecoder } from 'node:util'
 import { inflateSync } from 'node:zlib'
 import {
   PDFArray,
@@ -45,13 +46,17 @@ function err(ruleId: PdfxRuleId, message: string): Finding {
   return { ruleId, severity: 'error', message }
 }
 
-function decodeStreamText(stream: PDFStream): string {
-  if (!(stream instanceof PDFRawStream)) return ''
+function decodedBytes(stream: PDFRawStream): Uint8Array {
   const filter = stream.dict.get(PDFName.of('Filter'))
   const raw = stream.contents
   const isFlate = filter instanceof PDFName && filter.asString() === '/FlateDecode'
-  const buf = isFlate ? inflateSync(raw) : raw
-  return Buffer.from(buf).toString('latin1')
+  return isFlate ? inflateSync(raw) : raw
+}
+
+// Page streams can contain binary data. Preserve the one-byte mapping for operator scans.
+function decodeStreamText(stream: PDFStream): string {
+  if (!(stream instanceof PDFRawStream)) return ''
+  return Buffer.from(decodedBytes(stream)).toString('latin1')
 }
 
 function readBox(dict: PDFDict, key: string): [number, number, number, number] | null {
@@ -105,9 +110,25 @@ function checkOutputIntent(pdf: PDFDocument, profile: CheckProfile, out: Finding
   }
 }
 
-function checkMetadataAndInfo(pdf: PDFDocument, out: Finding[]): void {
-  const metaStream = pdf.catalog.lookupMaybe(PDFName.of('Metadata'), PDFStream)
-  const xmp = metaStream ? decodeStreamText(metaStream) : ''
+function checkXmp(stream: PDFStream | undefined, out: Finding[]): void {
+  if (!(stream instanceof PDFRawStream)) {
+    out.push(err('pdfx.xmpMetadata', 'Expected a catalog metadata stream'))
+    return
+  }
+  // Keep decompression failures distinct from text encoding findings.
+  const bytes = decodedBytes(stream)
+  let xmp: string
+  try {
+    xmp = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    out.push(err('pdfx.xmpMetadata', 'The metadata stream contains invalid UTF-8'))
+    return
+  }
+  // Fatal UTF-8 decoding excludes surrogates. XML 1.0 permits tab, LF and CR among C0 controls.
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/u.test(xmp)) {
+    out.push(err('pdfx.xmpMetadata', 'The metadata stream contains a character forbidden by XML 1.0'))
+    return
+  }
   const requiredXmp = [
     '<pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion>',
     '<xmpMM:DocumentID>',
@@ -116,9 +137,13 @@ function checkMetadataAndInfo(pdf: PDFDocument, out: Finding[]): void {
     '<xmpMM:RenditionClass>default</xmpMM:RenditionClass>',
     '<pdf:Trapped>False</pdf:Trapped>',
   ]
-  if (!xmp || requiredXmp.some(marker => !xmp.includes(marker))) {
+  if (requiredXmp.some(marker => !xmp.includes(marker))) {
     out.push(err('pdfx.xmpMetadata', 'The metadata stream lacks one or more expected pdfxid, xmpMM or pdf:Trapped markers'))
   }
+}
+
+function checkMetadataAndInfo(pdf: PDFDocument, out: Finding[]): void {
+  checkXmp(pdf.catalog.lookupMaybe(PDFName.of('Metadata'), PDFStream), out)
 
   const info = pdf.context.trailerInfo.Info
     ? pdf.context.lookupMaybe(pdf.context.trailerInfo.Info, PDFDict)
