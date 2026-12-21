@@ -4,6 +4,10 @@
   "private": false,
   "description": "Check selected PDF/X-4 structures in a local CMYK print export and report findings as text or JSON.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/InnestiDigital/pdfx4-check.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
