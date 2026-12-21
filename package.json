@@ -1,0 +1,32 @@
+{
+  "name": "pdfx4-check",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Check selected PDF/X-4 structures in a local CMYK print export and report findings as text or JSON.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "pdfx4-check": "dist/cli.js"
+  },
+  "files": [
+    "dist/cli.js",
+    "dist/check.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test smoke.test.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@cantoo/pdf-lib": "2.11.1"
+  },
+  "devDependencies": {
+    "@types/node": "25.6.0",
+    "typescript": "5.9.3"
+  }
+}
