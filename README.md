@@ -4,6 +4,17 @@ Check a local CMYK print export against 14 structural rules for a PDF/X-4 workfl
 
 **A pass does not establish PDF/X-4 conformance.** For example, a profile stream can declare four channels and still contain invalid ICC data. Use your print provider’s preflight process before production.
 
+[Guide and runnable example](https://docs.librettocms.com/developers/pdfx4-check) · [Guida ed esempio in italiano](https://docs.librettocms.com/it/developers/pdfx4-check)
+
+## Install from npm
+
+Use Node.js 22.13 or later.
+
+```sh
+npm install --save-dev pdfx4-check@0.1.1
+npm exec -- pdfx4-check --json brochure.pdf
+```
+
 ## Build and run from source
 
 Use Node.js 22.13 or later and npm. From the directory containing `package-lock.json`, install the pinned dependencies and compile the command.
@@ -19,7 +30,7 @@ node dist/cli.js --json brochure.pdf
 
 Choose the exact `OutputConditionIdentifier` requested by the print provider. The default is `FOGRA39`. Changing `--intent` only changes the string comparison. No colour conversion or profile replacement takes place.
 
-## Install in another project
+## Install your own build in another project
 
 Run `npm pack` in the source directory to build the installable archive. Copy `pdfx4-check-0.1.1.tgz` into the project where you need it, then run these commands from that project.
 
